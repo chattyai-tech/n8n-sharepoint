@@ -1,5 +1,8 @@
 # n8n-nodes-sharepoint-downloader - bla bla bla
 
+
+branch - authentication 1
+
 A production-grade **n8n community node bundle** for SharePoint Online via Microsoft Graph API. Includes:
 
 - **SharePoint Library Downloader** — Download files, list metadata, or incrementally sync a document library
