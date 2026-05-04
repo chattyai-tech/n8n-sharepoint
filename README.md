@@ -1,9 +1,5 @@
 # n8n-nodes-sharepoint-downloader
 
-A production-grade **n8n community node bundle** for SharePoint Online via Microsoft Graph API. Includes:
-
-- **SharePoint Library Downloader** — Download files, list metadata, or incrementally sync a document library
-- **SharePoint Item Created** — Polling trigger that fires when new files/documents appear in a library
 
 ---
 
