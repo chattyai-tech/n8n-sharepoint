@@ -1,0 +1,329 @@
+{
+  "name": "SharePoint MSG Reply-All",
+  "description": null,
+  "active": false,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "libraryUrl": "=https://ofekpoint.sharepoint.com/sites/general/test111",
+        "extensionsAllowlist": "msg",
+        "maxItemsPerPoll": 10
+      },
+      "id": "trigger",
+      "name": "SharePoint Item Created",
+      "position": [
+        256,
+        304
+      ],
+      "type": "n8n-nodes-sharepoint-downloader.sharePointItemCreated",
+      "typeVersion": 1,
+      "credentials": {
+        "microsoftSharePointDownloaderOAuth2": {
+          "id": "__REPLACE_ME__",
+          "name": "__REPLACE_ME__"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond1",
+              "leftValue": "={{ $json.name }}",
+              "operator": {
+                "operation": "endsWith",
+                "type": "string"
+              },
+              "rightValue": ".msg"
+            }
+          ],
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "if_msg",
+      "name": "Is MSG File",
+      "position": [
+        512,
+        304
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "parameters": {
+        "libraryUrl": "=https://ofekpoint.sharepoint.com/sites/general/test111",
+        "fileItemId": "={{ $json.itemId }}"
+      },
+      "id": "downloader",
+      "name": "Download MSG File",
+      "position": [
+        752,
+        208
+      ],
+      "type": "n8n-nodes-sharepoint-downloader.sharePointLibraryDownloader",
+      "typeVersion": 1,
+      "credentials": {
+        "microsoftSharePointDownloaderOAuth2": {
+          "id": "__REPLACE_ME__",
+          "name": "__REPLACE_ME__"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "msgparser",
+      "name": "Parse MSG",
+      "position": [
+        1008,
+        208
+      ],
+      "type": "@netplans/n8n-nodes-msgparser.msgParser",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const msg = $input.item.json;\nconst sp = $('SharePoint Item Created').first().json;\n\nfunction fmt(r) {\n  if (!r) return null;\n  if (Array.isArray(r)) return r.map(fmt);\n  return { name: r.name || null, email: r.email || r.smtpAddress || null };\n}\n\nconst allRecip = msg.recipients || [];\nconst toList = allRecip.filter(r => !r.recipType || r.recipType === 'to' || r.recipType === 1);\nconst ccList = allRecip.filter(r => r.recipType === 'cc' || r.recipType === 2);\nconst bccList = allRecip.filter(r => r.recipType === 'bcc' || r.recipType === 3);\n\nconst attachments = (msg.attachments || []).map(a => ({\n  fileName: a.fileName || a.name || null,\n  mimeType: a.mimeTag || a.contentType || null,\n  contentLength: a.contentLength || (a.content ? a.content.length : null),\n  isInline: !!(a.pidContentId || a.isInline),\n  contentId: a.pidContentId || a.contentId || null,\n  extension: a.fileNameExt || (a.fileName && a.fileName.includes('.') ? a.fileName.split('.').pop() : null),\n}));\n\n// ── Extract threading info from transport headers ──\n// MsgParser doesn't expose Thread-Index, internetMessageId etc as properties\n// but they are available in the raw transport headers\nconst hdrs = msg.headers || msg.transportMessageHeaders || '';\n\nfunction extractHeader(name) {\n  // Match header name, then capture value which may span multiple lines (folded headers)\n  const re = new RegExp(name + ':\\\\s*\\\\n?\\\\s*([^\\\\r\\\\n]+)', 'i');\n  const m = hdrs.match(re);\n  return m ? m[1].trim() : null;\n}\n\n// Extract SMTP addresses from To header for recipients that only have X500 addresses\nfunction extractSmtpFromHeaders() {\n  const toHeader = extractHeader('To') || '';\n  const result = {};\n  // Match patterns like \"Name <email@domain.com>\" or just \"email@domain.com\"\n  const emailRe = /([^<,;]+?)\\s*<([^>]+@[^>]+)>/g;\n  let match;\n  while ((match = emailRe.exec(toHeader)) !== null) {\n    result[match[1].trim().toLowerCase()] = match[2].trim();\n  }\n  return result;\n}\n\nconst headerSmtpMap = extractSmtpFromHeaders();\n\n// Resolve SMTP addresses for recipients that have X500/DN addresses\nfunction resolveEmail(recipient) {\n  const email = recipient.email || recipient.smtpAddress;\n  if (email && email.includes('@') && !email.startsWith('/')) return email;\n  // Try to find SMTP from transport headers by name\n  const name = (recipient.name || '').toLowerCase();\n  if (name && headerSmtpMap[name]) return headerSmtpMap[name];\n  return email; // fallback to whatever we have\n}\n\nconst internetMessageId = msg.internetMessageId || msg.messageId || extractHeader('Message-ID');\nconst conversationIndex = msg.conversationIndex || extractHeader('Thread-Index');\nconst threadTopic = msg.conversationTopic || extractHeader('Thread-Topic');\n\nconst emailMetadataJson = {\n  file: {\n    fileName: sp.name || null,\n    fileSize: sp.size || null,\n    sharePointItemId: sp.itemId || null,\n    driveId: sp.driveId || null,\n    siteId: sp.siteId || null,\n    fullPath: sp.fullPath || null,\n    webUrl: sp.webUrl || null,\n    createdDateTime: sp.createdDateTime || null,\n    lastModifiedDateTime: sp.lastModifiedDateTime || null,\n  },\n  transportHeaders: hdrs || null,\n  messageClass: msg.messageClass || null,\n  internetMessageId: internetMessageId,\n  conversationId: msg.conversationId || null,\n  conversationIndex: conversationIndex,\n  threadTopic: threadTopic,\n  subject: msg.subject || null,\n  sender: {\n    name: msg.senderName || null,\n    email: msg.senderSmtpAddress || msg.senderEmail || null,\n  },\n  from: {\n    name: msg.senderName || null,\n    email: msg.senderSmtpAddress || msg.senderEmail || null,\n  },\n  replyTo: msg.replyTo || null,\n  to: fmt(toList).map(r => ({ ...r, email: resolveEmail(r) })),\n  cc: fmt(ccList).map(r => ({ ...r, email: resolveEmail(r) })),\n  bcc: fmt(bccList),\n  sentOn: msg.sentOn || msg.clientSubmitTime || null,\n  receivedTime: msg.receivedTime || msg.messageDeliveryTime || null,\n  creationTime: msg.creationTime || null,\n  lastModificationTime: msg.lastModificationTime || null,\n  importance: msg.importance !== undefined ? msg.importance : null,\n  priority: msg.priority !== undefined ? msg.priority : null,\n  sensitivity: msg.sensitivity !== undefined ? msg.sensitivity : null,\n  categories: msg.categories || null,\n  bodyText: msg.body || null,\n  bodyHtml: msg.bodyHTML || msg.bodyHtml || null,\n  attachments: attachments,\n  parseStatus: 'success',\n  rawMsgData: msg,\n};\n\nreturn {\n  json: {\n    emailMetadataJson,\n    emailMetadataJsonString: JSON.stringify(emailMetadataJson, null, 2),\n  },\n};\n"
+      },
+      "id": "code_enrich",
+      "name": "Build Metadata JSON",
+      "position": [
+        1264,
+        208
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const meta = $input.item.json.emailMetadataJson;\n\n// ── Configuration ──\nconst SENDER_EMAIL = 'amiram@ofekpoint.com';\nconst SENDER_NAME = 'Collections Department';\n\nconst REMINDER_HTML = '<div style=\"font-family:Calibri,Arial,sans-serif;font-size:14px;direction:rtl;text-align:right;\">' +\n  '<p>\\u05e9\\u05dc\\u05d5\\u05dd \\u05e8\\u05d1,</p>' +\n  '<p>\\u05d4\\u05e8\\u05d9\\u05e0\\u05d9 \\u05dc\\u05d4\\u05d6\\u05db\\u05d9\\u05e8\\u05db\\u05dd \\u05db\\u05d9 \\u05d8\\u05e8\\u05dd \\u05d4\\u05ea\\u05e7\\u05d1\\u05dc \\u05ea\\u05e9\\u05dc\\u05d5\\u05dd \\u05d1\\u05d2\\u05d9\\u05df \\u05d4\\u05e4\\u05d5\\u05dc\\u05d9\\u05e1\\u05d4.</p>' +\n  '<p>\\u05e0\\u05d5\\u05d3\\u05d4 \\u05dc\\u05d8\\u05d9\\u05e4\\u05d5\\u05dc\\u05db\\u05dd \\u05d1\\u05d4\\u05e7\\u05d3\\u05dd.</p>' +\n  '<p>\\u05d1\\u05d1\\u05e8\\u05db\\u05d4,<br/>\\u05de\\u05d7\\u05dc\\u05e7\\u05ea \\u05d2\\u05d1\\u05d9\\u05d9\\u05d4</p></div>';\n\n// ── Recipients ──\n// Filter out recipients without valid SMTP addresses (e.g. X500/Exchange DN addresses)\nconst isSmtp = (email) => email && email.includes('@') && !email.startsWith('/');\nconst toList = (meta.to || []).filter(r => isSmtp(r.email)).map(r => ({ email: r.email, name: r.name || r.email }));\nconst ccList = (meta.cc || []).filter(r => isSmtp(r.email)).map(r => ({ email: r.email, name: r.name || r.email }));\n\nif (meta.sender && meta.sender.email) {\n  const already = toList.some(r => r.email.toLowerCase() === meta.sender.email.toLowerCase());\n  if (!already) toList.push({ email: meta.sender.email, name: meta.sender.name || meta.sender.email });\n}\n\nconst filterSelf = (list) => list.filter(r => r.email.toLowerCase() !== SENDER_EMAIL.toLowerCase());\nconst finalTo = filterSelf(toList);\nconst finalCc = filterSelf(ccList);\n\n// ── Subject ──\nlet subject = meta.subject || '';\nif (!subject.match(/^Re:/i)) subject = 'Re: ' + subject;\n\n// ── Quoted body ──\nconst originalDate = meta.sentOn || meta.receivedTime || '';\nconst originalFrom = meta.sender ? (meta.sender.name || '') + ' <' + (meta.sender.email || '') + '>' : '';\nconst originalToNames = (meta.to || []).map(r => (r.name || '') + ' <' + (r.email || '') + '>').join('; ');\n\nconst quotedHeader = '<hr style=\"border:none;border-top:1px solid #B5C4DF;\">' +\n  '<div style=\"font-size:12px;color:#666;font-family:Calibri,sans-serif;\">' +\n  '<b>From:</b> ' + originalFrom.replace(/</g,'&lt;').replace(/>/g,'&gt;') + '<br/>' +\n  '<b>Sent:</b> ' + originalDate + '<br/>' +\n  '<b>To:</b> ' + originalToNames.replace(/</g,'&lt;').replace(/>/g,'&gt;') + '<br/>' +\n  '<b>Subject:</b> ' + (meta.subject || '') + '</div>';\n\nconst origBody = meta.bodyHtml || (meta.bodyText ? '<pre>' + meta.bodyText + '</pre>' : '');\n\nconst htmlBody = '<html><body>' + REMINDER_HTML + quotedHeader +\n  '<div style=\"padding-left:10px;border-left:2px solid #B5C4DF;\">' + origBody + '</div></body></html>';\n\n// ── Build raw MIME message ──\nconst boundary = 'boundary_' + Date.now();\nconst CRLF = String.fromCharCode(13) + String.fromCharCode(10);\n\nfunction encodeRfc2047(str) {\n  if (/^[\\x20-\\x7E]*$/.test(str)) return str;\n  return '=?UTF-8?B?' + Buffer.from(str, 'utf8').toString('base64') + '?=';\n}\n\nfunction fmtAddr(name, email) {\n  if (name && name !== email) return encodeRfc2047(name) + ' <' + email + '>';\n  return '<' + email + '>';\n}\n\nlet mime = '';\nmime += 'From: ' + fmtAddr(SENDER_NAME, SENDER_EMAIL) + CRLF;\nmime += 'To: ' + finalTo.map(r => fmtAddr(r.name, r.email)).join(', ') + CRLF;\nif (finalCc.length > 0) {\n  mime += 'Cc: ' + finalCc.map(r => fmtAddr(r.name, r.email)).join(', ') + CRLF;\n}\nmime += 'Subject: ' + encodeRfc2047(subject) + CRLF;\nmime += 'Date: ' + new Date().toUTCString() + CRLF;\n\n// Threading headers - critical for Outlook conversation grouping\nif (meta.internetMessageId) {\n  mime += 'In-Reply-To: ' + meta.internetMessageId + CRLF;\n  mime += 'References: ' + meta.internetMessageId + CRLF;\n}\nif (meta.conversationIndex) {\n  mime += 'Thread-Index: ' + meta.conversationIndex + CRLF;\n}\n// Thread-Topic: Outlook uses this + Thread-Index to group conversations\nif (meta.threadTopic) {\n  mime += 'Thread-Topic: ' + encodeRfc2047(meta.threadTopic) + CRLF;\n} else if (meta.subject) {\n  // Strip Re:/FW: prefixes to get the base topic\n  const baseTopic = meta.subject.replace(/^(Re|Fw|Fwd):\\s*/gi, '').trim();\n  mime += 'Thread-Topic: ' + encodeRfc2047(baseTopic) + CRLF;\n}\n\nmime += 'MIME-Version: 1.0' + CRLF;\nmime += 'Content-Type: text/html; charset=UTF-8' + CRLF;\nmime += 'Content-Transfer-Encoding: base64' + CRLF;\nmime += CRLF;\nmime += Buffer.from(htmlBody, 'utf8').toString('base64') + CRLF;\n\nreturn {\n  json: {\n    senderEmail: SENDER_EMAIL,\n    mimeBase64: Buffer.from(mime, 'utf8').toString('base64'),\n    _debug: {\n      originalMessageId: meta.internetMessageId,\n      replySubject: subject,\n      toCount: finalTo.length,\n      ccCount: finalCc.length,\n      hasInReplyTo: !!meta.internetMessageId,\n      hasThreadIndex: !!meta.conversationIndex,\n      mimeLength: mime.length,\n    }\n  }\n};\n"
+      },
+      "id": "prep_reply",
+      "name": "Prepare Reply All",
+      "position": [
+        1520,
+        208
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $('Prepare Reply All').item.json.senderEmail }}/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ $('Prepare Reply All').item.json.mimeBase64 }}",
+        "options": {}
+      },
+      "id": "create_draft",
+      "name": "Create Draft from MIME",
+      "position": [
+        1776,
+        208
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "__REPLACE_ME__",
+          "name": "__REPLACE_ME__"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $('Prepare Reply All').item.json.senderEmail }}/messages/{{ $json.id }}/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "options": {}
+      },
+      "id": "send_draft",
+      "name": "Send Draft",
+      "position": [
+        2032,
+        208
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "__REPLACE_ME__",
+          "name": "__REPLACE_ME__"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "SharePoint Item Created": {
+      "main": [
+        [
+          {
+            "node": "Is MSG File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is MSG File": {
+      "main": [
+        [
+          {
+            "node": "Download MSG File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download MSG File": {
+      "main": [
+        [
+          {
+            "node": "Parse MSG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse MSG": {
+      "main": [
+        [
+          {
+            "node": "Build Metadata JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Metadata JSON": {
+      "main": [
+        [
+          {
+            "node": "Prepare Reply All",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Reply All": {
+      "main": [
+        [
+          {
+            "node": "Create Draft from MIME",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Draft from MIME": {
+      "main": [
+        [
+          {
+            "node": "Send Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "staticData": null,
+  "meta": null,
+  "pinData": null,
+  "activeVersionId": null,
+  "versionCounter": 1,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-03-08T08:30:17.947Z",
+      "createdAt": "2026-03-08T08:30:17.947Z",
+      "role": "workflow:owner",
+      "workflowId": "mC43AbaokQG2LpeY",
+      "projectId": "aJy0g6ChwlwbSOHy",
+      "project": {
+        "updatedAt": "2025-12-21T16:20:19.496Z",
+        "createdAt": "2025-05-18T07:39:46.946Z",
+        "id": "aJy0g6ChwlwbSOHy",
+        "name": "admin admin <admin@chatty-ai.ai>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "3cfab15c-e907-499f-b271-7d3cce951548",
+        "projectRelations": [
+          {
+            "updatedAt": "2025-05-18T07:39:46.947Z",
+            "createdAt": "2025-05-18T07:39:46.947Z",
+            "userId": "3cfab15c-e907-499f-b271-7d3cce951548",
+            "projectId": "aJy0g6ChwlwbSOHy",
+            "user": {
+              "updatedAt": "2026-03-09T07:26:26.000Z",
+              "createdAt": "2025-05-18T07:39:45.692Z",
+              "id": "3cfab15c-e907-499f-b271-7d3cce951548",
+              "email": "admin@chatty-ai.ai",
+              "firstName": "admin",
+              "lastName": "admin",
+              "personalizationAnswers": {
+                "version": "v4",
+                "personalization_survey_submitted_at": "2025-12-21T16:20:29.190Z",
+                "personalization_survey_n8n_version": "2.0.3"
+              },
+              "settings": {
+                "userActivated": true,
+                "firstSuccessfulWorkflowId": "dhb3FdDbFF5zNwTJ",
+                "userActivatedAt": 1767692577645,
+                "easyAIWorkflowOnboarded": true
+              },
+              "disabled": false,
+              "mfaEnabled": false,
+              "lastActiveAt": "2026-03-09",
+              "isPending": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "tags": [],
+  "activeVersion": null
+}

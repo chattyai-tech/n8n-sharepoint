@@ -1,0 +1,33 @@
+# Docker Compose for n8n with SharePoint Library Downloader pre-installed
+#
+# Usage:
+#   docker compose up -d
+#
+# Prerequisites:
+#   Build the custom image first:
+#     docker build -t n8n-custom:latest .
+
+version: "3.8"
+
+services:
+  n8n:
+    image: n8n-custom:latest
+    container_name: n8n-custom
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      # Required: enable community/custom node loading
+      - N8N_COMMUNITY_PACKAGES_ENABLED=true
+      # Point n8n to the custom nodes directory
+      - N8N_CUSTOM_EXTENSIONS=/home/node/.n8n/custom
+      # Optional: set a fixed encryption key (recommended for production)
+      # - N8N_ENCRYPTION_KEY=your-strong-random-key-here
+      # Optional: set the webhook URL for production
+      # - WEBHOOK_URL=https://your-n8n-domain.com/
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  n8n_data:
+    driver: local

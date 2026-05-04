@@ -1,0 +1,50 @@
+# Docker Compose for n8n with SharePoint nodes (stock n8n image)
+#
+# Prerequisites: build the package first:
+#   docker run --rm -v "%cd%:/app" -w /app node:20-alpine sh -c "rm -rf dist && npx tsc && npx gulp build:icons && npm pack --pack-destination /app"
+#
+# Usage:
+#   docker compose up -d
+#
+# Redeploy after rebuild (keeps workflows & credentials):
+#   docker compose restart
+#
+# Full reset (wipes all n8n data):
+#   docker compose down -v && docker compose up -d
+
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: n8n-sharepoint
+    restart: unless-stopped
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_COMMUNITY_PACKAGES_ENABLED=true
+      - N8N_CUSTOM_EXTENSIONS=/home/node/.n8n/nodes/node_modules/n8n-nodes-sharepoint-downloader/dist
+      - NODE_OPTIONS=--dns-result-order=ipv4first
+    volumes:
+      - n8n_data:/home/node/.n8n
+      # Mount the project dir so we can install the tgz package
+      - .:/opt/sharepoint-plugin:ro
+    # Install the community node package from the mounted tgz, then start n8n
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        cd /home/node
+        mkdir -p .n8n/nodes
+        cd .n8n/nodes
+        echo '{"name":"n8n-custom-nodes","private":true}' > package.json
+        TGZ=$$(ls -t /opt/sharepoint-plugin/n8n-nodes-sharepoint-downloader-*.tgz 2>/dev/null | head -1)
+        if [ -z "$$TGZ" ]; then echo "ERROR: No tgz found"; exit 1; fi
+        echo "Installing $$TGZ ..."
+        npm install --force "$$TGZ"
+        exec n8n start
+
+volumes:
+  n8n_data:
+    driver: local

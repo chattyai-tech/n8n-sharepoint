@@ -1,0 +1,33 @@
+{
+	"compilerOptions": {
+		"strict": true,
+		"module": "commonjs",
+		"target": "es2020",
+		"lib": ["es2020"],
+		"declaration": true,
+		"moduleResolution": "node",
+		"outDir": "./dist",
+		"rootDir": ".",
+		"esModuleInterop": true,
+		"resolveJsonModule": true,
+		"forceConsistentCasingInFileNames": true,
+		"skipLibCheck": true,
+		"sourceMap": true,
+		"noImplicitAny": true,
+		"noUnusedLocals": false,
+		"noUnusedParameters": false,
+		"paths": {
+			"n8n-workflow": ["./node_modules/n8n-workflow"]
+		}
+	},
+	"include": [
+		"nodes/**/*.ts",
+		"credentials/**/*.ts",
+		"src/**/*.ts"
+	],
+	"exclude": [
+		"node_modules",
+		"dist",
+		"__tests__"
+	]
+}
